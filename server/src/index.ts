@@ -1637,11 +1637,7 @@ setInterval(runAirbnb, 3600 * 1000)
 /* Plazos de Airbnb (#298): ingesta de transferencias + aviso por cada abono
    nuevo. Va pegado al cruce de reservas para que el reservation_id ya exista. */
 const runPagos = () => {
-  try {
-    sincronizarPagos(prodDb, notifyUsers)
-  } catch (e) {
-    console.error('[keynest] pagos job error:', (e as Error).message)
-  }
+  sincronizarPagos(prodDb, notifyUsers).catch((e) => console.error('[keynest] pagos job error:', e.message))
 }
 setTimeout(runPagos, 12000)
 setInterval(runPagos, 3600 * 1000)

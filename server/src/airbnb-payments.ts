@@ -203,19 +203,45 @@ export function pagadoDeReserva(
     .get(confirmationCode) as { total: number; plazos: number; ultimo: string | null }
 }
 
+/** Resultado de `notifyUsers`: contadores por suscripción. Un doble de test
+ * (o un llamador antiguo) puede devolver nada, y entonces se da por entregado. */
+export type ResultadoAviso = {
+  enviados: number
+  borrados: number
+  fallidos: number
+  pospuestos: number
+  omitidos: number
+}
+
+export type NotifyUsersFn = (
+  db: DB,
+  users: string[],
+  tipo: string,
+  datos: Record<string, any>,
+  opciones: any
+) => Promise<ResultadoAviso | void> | ResultadoAviso | void
+
+/** Intentos antes de rendirse con un aviso que no se entrega (tick horario). */
+export const MAX_INTENTOS_AVISO = 12
+
 /**
- * Avisa de cada plazo EMITIDO hoy al dueño del inmueble.
+ * Avisa de cada plazo EMITIDO al dueño del inmueble.
  *
  * El aviso sale el mismo día en que Airbnb emite el pago (estado SENT_TODAY),
  * no cuando el dinero se confirma en el banco. Los plazos meramente programados
  * (SCHEDULED) se registran pero no generan aviso. Dedupe por external_ref.
+ *
+ * La clave del dedupe solo se escribe cuando el aviso ha salido de verdad
+ * (#368): si todos los envíos fallan (suscripción muerta, caída de red) el
+ * plazo se reintenta en el siguiente tick, con un tope de intentos para no
+ * repetir el aviso indefinidamente.
  */
-export function avisarPagosNuevos(
+export async function avisarPagosNuevos(
   db: DB,
-  notifyUsersFn: (db: DB, users: string[], tipo: string, datos: Record<string, any>, opciones: any) => void,
+  notifyUsersFn: NotifyUsersFn,
   pagos: PagoAirbnb[],
   hoy = new Date().toISOString().slice(0, 10)
-): number {
+): Promise<number> {
   let avisados = 0
   const buscar = db.prepare(
     `SELECT r.id, r.summary, r.guest_name, p.name AS propiedad, p.owner_id
@@ -230,7 +256,7 @@ export function avisarPagosNuevos(
       | { id: string; summary: string; guest_name: string; propiedad: string; owner_id: string | null }
       | undefined
     if (!f || !f.owner_id) continue
-    notifyUsersFn(
+    const resultado = await notifyUsersFn(
       db,
       [f.owner_id],
       'transaccion',
@@ -243,14 +269,34 @@ export function avisarPagosNuevos(
       },
       { severity: 'normal', url: `/reservas?reserva=${f.id}` }
     )
-    kvSet(db, key, '1')
-    avisados++
+    // `pospuestos` = el aviso está en la cola de horas de silencio y saldrá
+    // solo, así que cuenta como entregado (si no, se duplicaría al reintentar).
+    if (!resultado || resultado.enviados > 0 || resultado.pospuestos > 0) {
+      kvSet(db, key, '1')
+      avisados++
+      continue
+    }
+    const claveIntentos = `push_pay_try_${p.externalRef}`
+    const intentos = Number(kvGet(db, claveIntentos) ?? 0) + 1
+    kvSet(db, claveIntentos, String(intentos))
+    if (intentos >= MAX_INTENTOS_AVISO) {
+      kvSet(db, key, '1')
+      console.warn(`[pagos] aviso descartado tras ${intentos} intentos: ${p.externalRef}`)
+    } else {
+      console.warn(
+        `[pagos] aviso no entregado (enviados=${resultado.enviados} fallidos=${resultado.fallidos} ` +
+          `omitidos=${resultado.omitidos}), se reintenta: ${p.externalRef}`
+      )
+    }
   }
   return avisados
 }
 
 /** Ingesta + aviso desde el volcado del scraper. Devuelve cuántos se avisaron. */
-export function sincronizarPagos(db: DB, notifyUsersFn: Parameters<typeof avisarPagosNuevos>[1]): number {
+export async function sincronizarPagos(
+  db: DB,
+  notifyUsersFn: NotifyUsersFn
+): Promise<number> {
   const pagos = leerPagosDeDisco()
   if (!pagos.length) return 0
   ingerirPagos(db, pagos)
