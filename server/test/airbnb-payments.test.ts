@@ -15,6 +15,7 @@ import {
   pagadoDeReserva,
   avisarPagosNuevos,
   sincronizarPagos,
+  MAX_INTENTOS_AVISO,
   leerPagosDeDisco,
   esEmitido,
   refPlazo,
@@ -221,12 +222,12 @@ describe('ingerirPagos', () => {
 })
 
 describe('avisarPagosNuevos', () => {
-  it('avisa solo de los plazos ya emitidos, no de los programados', () => {
+  it('avisa solo de los plazos ya emitidos, no de los programados', async () => {
     seedReserva()
     const notify = vi.fn()
     const pagos = normalizarPagos(PLAZOS_PISETE)
     ingerirPagos(db, pagos)
-    const avisados = avisarPagosNuevos(db, notify, pagos)
+    const avisados = await avisarPagosNuevos(db, notify, pagos)
     expect(avisados).toBe(1) // solo el SENT_TODAY
     expect(notify).toHaveBeenCalledTimes(1)
     const datos = notify.mock.calls[0][3]
@@ -235,37 +236,75 @@ describe('avisarPagosNuevos', () => {
     expect(datos.fecha).toBe('2026-10-22')
   })
 
-  it('avisa de un plazo posterior cuando pasa a emitido (mismo día de emisión)', () => {
+  it('avisa de un plazo posterior cuando pasa a emitido (mismo día de emisión)', async () => {
     seedReserva()
     const notify = vi.fn()
     const programado = normalizarPagos([PLAZOS_PISETE[1]]) // 22-nov, SCHEDULED
     ingerirPagos(db, programado)
-    expect(avisarPagosNuevos(db, notify, programado)).toBe(0)
+    expect(await avisarPagosNuevos(db, notify, programado)).toBe(0)
 
     // El 22-nov Airbnb lo emite: misma fila pero SENT_TODAY.
     const emitido = normalizarPagos([
       fila({ amount: '1985,68\u00a0\u20ac', status: 'SENT_TODAY', releaseAt: '2026-11-22T11:20:11.000Z' }),
     ])
-    expect(avisarPagosNuevos(db, notify, emitido, '2026-11-22')).toBe(1)
+    expect(await avisarPagosNuevos(db, notify, emitido, '2026-11-22')).toBe(1)
   })
 
-  it('no repite el aviso al reingerir (dedupe por external_ref)', () => {
+  it('no repite el aviso al reingerir (dedupe por external_ref)', async () => {
     seedReserva()
     const notify = vi.fn()
     const pagos = normalizarPagos(volcado)
     ingerirPagos(db, pagos)
-    avisarPagosNuevos(db, notify, pagos)
-    expect(avisarPagosNuevos(db, notify, pagos)).toBe(0)
+    await avisarPagosNuevos(db, notify, pagos)
+    expect(await avisarPagosNuevos(db, notify, pagos)).toBe(0)
     expect(notify).toHaveBeenCalledTimes(1)
   })
 
-  it('no avisa si el inmueble no tiene dueño asignado', () => {
+  it('no avisa si el inmueble no tiene dueño asignado', async () => {
     seedReserva('HM3STN8Y4F', null)
     const notify = vi.fn()
     const pagos = normalizarPagos(volcado)
     ingerirPagos(db, pagos)
-    expect(avisarPagosNuevos(db, notify, pagos)).toBe(0)
+    expect(await avisarPagosNuevos(db, notify, pagos)).toBe(0)
     expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('no marca el aviso si ningún push sale y lo reintenta (#368)', async () => {
+    seedReserva()
+    const pagos = normalizarPagos(volcado) // SENT_TODAY
+    ingerirPagos(db, pagos)
+    const fallido = vi.fn(async () => ({ enviados: 0, borrados: 0, fallidos: 1, pospuestos: 0, omitidos: 0 }))
+    expect(await avisarPagosNuevos(db, fallido, pagos)).toBe(0)
+
+    const entregado = vi.fn(async () => ({ enviados: 1, borrados: 0, fallidos: 0, pospuestos: 0, omitidos: 0 }))
+    expect(await avisarPagosNuevos(db, entregado, pagos)).toBe(1)
+    expect(entregado).toHaveBeenCalledTimes(1)
+
+    // Ya marcado: una tercera pasada no envía nada.
+    expect(await avisarPagosNuevos(db, entregado, pagos)).toBe(0)
+    expect(entregado).toHaveBeenCalledTimes(1)
+  })
+
+  it('cuenta como entregado el aviso que queda en horas de silencio (#368)', async () => {
+    seedReserva()
+    const pagos = normalizarPagos(volcado)
+    ingerirPagos(db, pagos)
+    const pospuesto = vi.fn(async () => ({ enviados: 0, borrados: 0, fallidos: 0, pospuestos: 1, omitidos: 0 }))
+    expect(await avisarPagosNuevos(db, pospuesto, pagos)).toBe(1)
+    expect(await avisarPagosNuevos(db, pospuesto, pagos)).toBe(0)
+  })
+
+  it('deja de reintentar tras el tope de intentos (#368)', async () => {
+    seedReserva()
+    const pagos = normalizarPagos(volcado)
+    ingerirPagos(db, pagos)
+    const fallido = vi.fn(async () => ({ enviados: 0, borrados: 0, fallidos: 1, pospuestos: 0, omitidos: 0 }))
+    for (let i = 0; i < MAX_INTENTOS_AVISO; i++) await avisarPagosNuevos(db, fallido, pagos)
+    expect(fallido).toHaveBeenCalledTimes(MAX_INTENTOS_AVISO)
+
+    const entregado = vi.fn(async () => ({ enviados: 1, borrados: 0, fallidos: 0, pospuestos: 0, omitidos: 0 }))
+    expect(await avisarPagosNuevos(db, entregado, pagos)).toBe(0)
+    expect(entregado).not.toHaveBeenCalled()
   })
 })
 
@@ -278,39 +317,39 @@ describe('sincronizarPagos', () => {
     )
   }
 
-  it('avisa cuando un plazo ya registrado pasa a emitido (#366)', () => {
+  it('avisa cuando un plazo ya registrado pasa a emitido (#366)', async () => {
     seedReserva()
     const notify = vi.fn()
     volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SCHEDULED', releaseAt: '2026-11-22T11:20:11.000Z' }))
-    expect(sincronizarPagos(db, notify)).toBe(0)
+    expect(await sincronizarPagos(db, notify)).toBe(0)
     expect(notify).not.toHaveBeenCalled()
 
     // Airbnb lo emite: misma fecha y mismo importe, solo cambia el estado.
     volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SENT_TODAY', releaseAt: '2026-11-22T11:20:11.000Z' }))
-    expect(sincronizarPagos(db, notify)).toBe(1)
+    expect(await sincronizarPagos(db, notify)).toBe(1)
     expect(notify).toHaveBeenCalledTimes(1)
     expect(notify.mock.calls[0][2]).toBe('transaccion')
     expect(notify.mock.calls[0][3].importe).toBe(1985.68)
   })
 
-  it('actualiza el estado del plazo y no lo duplica (#366)', () => {
+  it('actualiza el estado del plazo y no lo duplica (#366)', async () => {
     seedReserva()
     volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SCHEDULED', releaseAt: '2026-11-22T11:20:11.000Z' }))
-    sincronizarPagos(db, vi.fn())
+    await sincronizarPagos(db, vi.fn())
     volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SENT_TODAY', releaseAt: '2026-11-22T11:20:11.000Z' }))
-    sincronizarPagos(db, vi.fn())
+    await sincronizarPagos(db, vi.fn())
 
     const filas = db.prepare('SELECT status FROM reservation_payments').all() as Array<{ status: string }>
     expect(filas).toHaveLength(1)
     expect(filas[0].status).toBe('SENT_TODAY')
   })
 
-  it('no repite el aviso al reingerir un volcado ya emitido (#366)', () => {
+  it('no repite el aviso al reingerir un volcado ya emitido (#366)', async () => {
     seedReserva()
     const notify = vi.fn()
     volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SENT_TODAY', releaseAt: '2026-11-22T11:20:11.000Z' }))
-    expect(sincronizarPagos(db, notify)).toBe(1)
-    expect(sincronizarPagos(db, notify)).toBe(0)
+    expect(await sincronizarPagos(db, notify)).toBe(1)
+    expect(await sincronizarPagos(db, notify)).toBe(0)
     expect(notify).toHaveBeenCalledTimes(1)
   })
 })
