@@ -14,6 +14,7 @@ import {
   ingerirPagos,
   pagadoDeReserva,
   avisarPagosNuevos,
+  sincronizarPagos,
   leerPagosDeDisco,
   esEmitido,
   refPlazo,
@@ -265,6 +266,52 @@ describe('avisarPagosNuevos', () => {
     ingerirPagos(db, pagos)
     expect(avisarPagosNuevos(db, notify, pagos)).toBe(0)
     expect(notify).not.toHaveBeenCalled()
+  })
+})
+
+describe('sincronizarPagos', () => {
+  /** Escribe el volcado que el scraper deja en disco con una sola fila. */
+  function volcar(f: any): void {
+    writeFileSync(
+      join(dir, 'airbnb_pagos.json'),
+      JSON.stringify({ data: { payout_transaction_history: { fetchProductTransactions: { productTransactions: [f] } } } })
+    )
+  }
+
+  it('avisa cuando un plazo ya registrado pasa a emitido (#366)', () => {
+    seedReserva()
+    const notify = vi.fn()
+    volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SCHEDULED', releaseAt: '2026-11-22T11:20:11.000Z' }))
+    expect(sincronizarPagos(db, notify)).toBe(0)
+    expect(notify).not.toHaveBeenCalled()
+
+    // Airbnb lo emite: misma fecha y mismo importe, solo cambia el estado.
+    volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SENT_TODAY', releaseAt: '2026-11-22T11:20:11.000Z' }))
+    expect(sincronizarPagos(db, notify)).toBe(1)
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify.mock.calls[0][2]).toBe('transaccion')
+    expect(notify.mock.calls[0][3].importe).toBe(1985.68)
+  })
+
+  it('actualiza el estado del plazo y no lo duplica (#366)', () => {
+    seedReserva()
+    volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SCHEDULED', releaseAt: '2026-11-22T11:20:11.000Z' }))
+    sincronizarPagos(db, vi.fn())
+    volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SENT_TODAY', releaseAt: '2026-11-22T11:20:11.000Z' }))
+    sincronizarPagos(db, vi.fn())
+
+    const filas = db.prepare('SELECT status FROM reservation_payments').all() as Array<{ status: string }>
+    expect(filas).toHaveLength(1)
+    expect(filas[0].status).toBe('SENT_TODAY')
+  })
+
+  it('no repite el aviso al reingerir un volcado ya emitido (#366)', () => {
+    seedReserva()
+    const notify = vi.fn()
+    volcar(fila({ amount: '1985,68\u00a0\u20ac', status: 'SENT_TODAY', releaseAt: '2026-11-22T11:20:11.000Z' }))
+    expect(sincronizarPagos(db, notify)).toBe(1)
+    expect(sincronizarPagos(db, notify)).toBe(0)
+    expect(notify).toHaveBeenCalledTimes(1)
   })
 })
 

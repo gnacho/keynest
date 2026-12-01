@@ -145,7 +145,10 @@ export function ingerirPagos(db: DB, pagos: PagoAirbnb[], listings?: Map<string,
   const buscarPorInmueble = db.prepare(
     'SELECT id FROM reservations WHERE property_id = ? ORDER BY checkin DESC LIMIT 1'
   )
-  const existe = db.prepare('SELECT 1 FROM reservation_payments WHERE external_ref = ?')
+  const existe = db.prepare('SELECT status, reservation_id FROM reservation_payments WHERE external_ref = ?')
+  const actualizar = db.prepare(
+    'UPDATE reservation_payments SET status = ?, reservation_id = COALESCE(reservation_id, ?) WHERE external_ref = ?'
+  )
   const insertar = db.prepare(
     `INSERT INTO reservation_payments
        (id, reservation_id, confirmation_code, paid_on, amount, currency, status, external_ref, detected_at)
@@ -154,11 +157,19 @@ export function ingerirPagos(db: DB, pagos: PagoAirbnb[], listings?: Map<string,
   const nuevos: PagoAirbnb[] = []
   const tx = db.transaction(() => {
     for (const p of pagos) {
-      if (existe.get(p.externalRef)) continue
       let res = buscarReserva.get(p.confirmationCode) as { id: string } | undefined
       if (!res && p.listingId) {
         const propId = mapa.get(p.listingId)
         if (propId) res = buscarPorInmueble.get(propId) as { id: string } | undefined
+      }
+      const previo = existe.get(p.externalRef) as { status: string; reservation_id: string | null } | undefined
+      if (previo) {
+        // Un plazo visible como SCHEDULED se emite sin cambiar de external_ref:
+        // el estado hay que actualizarlo aunque la fila ya exista (#366).
+        if (previo.status !== p.status || (previo.reservation_id === null && res)) {
+          actualizar.run(p.status, res?.id ?? null, p.externalRef)
+        }
+        continue
       }
       const id = `pay_${p.externalRef.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 40)}`
       insertar.run(
@@ -242,7 +253,9 @@ export function avisarPagosNuevos(
 export function sincronizarPagos(db: DB, notifyUsersFn: Parameters<typeof avisarPagosNuevos>[1]): number {
   const pagos = leerPagosDeDisco()
   if (!pagos.length) return 0
-  const nuevos = ingerirPagos(db, pagos)
-  if (!nuevos.length) return 0
-  return avisarPagosNuevos(db, notifyUsersFn, nuevos)
+  ingerirPagos(db, pagos)
+  // Se revisan TODOS los plazos del volcado, no solo los recién insertados: un
+  // plazo conocido como SCHEDULED se emite sin cambiar de external_ref, y el
+  // dedupe por push_pay_<ref> ya impide repetir el aviso (#366).
+  return avisarPagosNuevos(db, notifyUsersFn, pagos)
 }
