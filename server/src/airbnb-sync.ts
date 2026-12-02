@@ -23,27 +23,17 @@ import type { DB } from './db.js'
 import { notifyAll } from './push.js'
 import { hoyLocal, notifyReservasAcortadas, notifyReservasCanceladas } from './alerts.js'
 import { cancelBooking, esCancelacionConfirmada } from './cancel-booking.js'
+import { airbnbDataDir, leerJSON } from './airbnb-snapshot.js'
 import type { CancelledBooking } from './cancel-booking.js'
 import type { ReservaAcortadaItem } from './alerts.js'
 
-const DEF_DIR = '/opt/airbnb-scraper/data'
 const DEF_SESION = '/opt/airbnb-scraper/.auth/airbnb_session.json'
 const CLAVE_ESTADO = 'airbnb_sesion'
 const CLAVE_PAIRING = 'airbnb_pairing'
 const PAIRING_TTL_MS = 10 * 60 * 1000
 const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
-function leerJSON(ruta: string): any {
-  try {
-    return JSON.parse(fs.readFileSync(ruta, 'utf-8'))
-  } catch {
-    return null
-  }
-}
-
-export function airbnbDataDir(): string {
-  return process.env.AIRBNB_DATA_DIR || DEF_DIR
-}
+export { airbnbDataDir }
 
 /**
  * Emparejamiento anuncio Airbnb <-> inmueble de Keynest por listing_id.

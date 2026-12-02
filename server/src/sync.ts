@@ -7,6 +7,12 @@ import { hoyLocal } from './alerts.js'
 import type { ReservaAcortadaItem } from './alerts.js'
 import { cancelBooking, estaCancelada, tombstonesVigentes } from './cancel-booking.js'
 import type { CancelledBooking } from './cancel-booking.js'
+import { snapshotAirbnb } from './airbnb-snapshot.js'
+
+// Pasadas consecutivas con el feed vacio antes de aceptar que no queda ninguna
+// reserva. Airbnb ha servido un calendario vacio con HTTP 200 de forma puntual;
+// tratar la primera como "todo cancelado" borro tres reservas vivas (#373).
+const VECES_FEED_VACIO = 2
 
 /**
  * Sincroniza las reservas de todos los inmuebles con ical_url.
@@ -38,10 +44,29 @@ export async function syncAll(
     } catch { /* noop */ }
     try {
       const text = await fetchFeed(p.ical_url)
+      if (!text.includes('BEGIN:VCALENDAR')) throw new Error('la respuesta no es un calendario iCal')
       const events = parseIcs(text)
-      // Un feed desfasado tras una cancelación no debe resucitar la reserva.
-      const tombstones = tombstonesVigentes(db)
-      const items = icsToReservations(events).filter((i) => !estaCancelada(tombstones, i.uid, i.confirmation_code ?? ''))
+      const parseadas = icsToReservations(events)
+      // Feed vacio: se cuenta y no se toca nada hasta que se repita. Un 200 con
+      // el calendario vacio es un fallo de Airbnb, no una cancelacion masiva.
+      const claveVacio = `sync_vacio_${p.id}`
+      const vacios = Number(kvGet(db, claveVacio) || 0) || 0
+      if (parseadas.length === 0) {
+        kvSet(db, claveVacio, String(vacios + 1))
+        if (vacios + 1 < VECES_FEED_VACIO) {
+          throw new Error(`feed vacío (${vacios + 1}/${VECES_FEED_VACIO}), no se borra nada`)
+        }
+      } else if (vacios !== 0) {
+        kvSet(db, claveVacio, '0')
+      }
+      // Segunda fuente: el ultimo volcado fiable del scraper. Un feed desfasado
+      // tras una cancelación no debe resucitar la reserva, salvo que un volcado
+      // POSTERIOR la siga viendo viva: ahí el tombstone era falso y se revoca.
+      const snapshot = snapshotAirbnb()
+      const tombstones = tombstonesVigentes(db).filter(
+        (t) => !(snapshot?.fiable && !!t.code && snapshot.extraidoMs > t.at && snapshot.codes.has(t.code)),
+      )
+      const items = parseadas.filter((i) => !estaCancelada(tombstones, i.uid, i.confirmation_code ?? ''))
       const now = Date.now()
       const seen = new Set(items.map((i) => i.uid))
       const prevUids = new Set((db.prepare('SELECT uid FROM reservations WHERE property_id = ?').all(p.id) as Array<{ uid: string }>).map((r) => r.uid))
@@ -101,10 +126,16 @@ export async function syncAll(
         // #334: la cancelación se borra en cascada (pagos + limpiezas +
         // tombstone + audit) y se avisa por push a continuación.
         const existing = db.prepare(
-          "SELECT id, uid FROM reservations WHERE property_id = ? AND uid LIKE '%@airbnb.com' AND checkout >= ?"
-        ).all(p.id, hoyLocal()) as Array<{ id: string; uid: string }>
+          "SELECT id, uid, confirmation_code FROM reservations WHERE property_id = ? AND uid LIKE '%@airbnb.com' AND checkout >= ?"
+        ).all(p.id, hoyLocal()) as Array<{ id: string; uid: string; confirmation_code: string | null }>
         for (const row of existing) {
           if (seen.has(row.uid)) continue
+          // Ausente del iCal pero viva en la ultima extraccion fiable del
+          // scraper no es una cancelacion: el feed puede venir incompleto.
+          if (snapshot?.fiable && row.confirmation_code && snapshot.codes.has(row.confirmation_code)) {
+            console.log(`[sync] ${p.name}: ${row.confirmation_code} ausente del feed pero viva en el scraper, no se cancela`)
+            continue
+          }
           const cancelada = cancelBooking(db, row.id)
           if (cancelada) canceladas.push(cancelada)
         }

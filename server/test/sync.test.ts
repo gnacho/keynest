@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../src/db.js';
@@ -74,6 +74,8 @@ END:VEVENT`,
 
     (fetchIcs as any).mockResolvedValue(feedWith([])); // feed vacío
 
+    // El feed vacío necesita dos pasadas seguidas para aceptarse (#373).
+    await syncAll(db);
     await syncAll(db);
 
     const uids = (db.prepare('SELECT uid FROM reservations').all() as Array<{ uid: string }>).map((r) => r.uid);
@@ -190,6 +192,13 @@ describe('syncAll - cancelación en cascada (issue #334)', () => {
     db.prepare("DELETE FROM kv WHERE key = 'canceladas'").run();
   };
 
+  // Un feed vacio ya no cancela a la primera: hacen falta dos pasadas seguidas
+  // (#373). Los casos de cancelacion real simulan esas dos pasadas.
+  const feedVacioAceptado = async (opts?: Record<string, unknown>) => {
+    await syncAll(db, opts as any);
+    await syncAll(db, opts as any);
+  };
+
   const insertaCancelable = () => {
     const entrada = ymd(daysFrom(30));
     const salida = ymd(daysFrom(40));
@@ -220,7 +229,7 @@ describe('syncAll - cancelación en cascada (issue #334)', () => {
     const onCancelled = vi.fn();
     (fetchIcs as any).mockResolvedValue(feedWith([]));
 
-    await syncAll(db, { onCancelled });
+    await feedVacioAceptado({ onCancelled });
 
     expect(db.prepare("SELECT COUNT(*) n FROM reservations WHERE uid = 'cascada@airbnb.com'").get()).toEqual({ n: 0 });
     expect(db.prepare("SELECT COUNT(*) n FROM reservation_payments WHERE confirmation_code = 'HMCASCADA'").get()).toEqual({ n: 0 });
@@ -250,7 +259,7 @@ describe('syncAll - cancelación en cascada (issue #334)', () => {
     limpia();
     insertaCancelable();
     (fetchIcs as any).mockResolvedValue(feedWith([]));
-    await syncAll(db);
+    await feedVacioAceptado();
 
     // El mismo evento vuelve a aparecer en el iCal (caché de Airbnb).
     (fetchIcs as any).mockResolvedValue(feedWith([
@@ -276,7 +285,7 @@ describe('syncAll - cancelación en cascada (issue #334)', () => {
     const onCancelled = vi.fn();
     (fetchIcs as any).mockResolvedValue(feedWith([]));
 
-    await syncAll(db, { onCancelled });
+    await feedVacioAceptado({ onCancelled });
 
     expect(db.prepare("SELECT COUNT(*) n FROM reservations WHERE uid = 'solicitud@airbnb.com'").get()).toEqual({ n: 0 });
     expect(onCancelled).not.toHaveBeenCalled();
