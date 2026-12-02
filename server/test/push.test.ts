@@ -23,7 +23,7 @@ import {
 // ical mockeado a nivel de módulo: controlamos las reservas que "vienen" del
 // ICS en el test de syncAll sin red ni parsing real.
 vi.mock('../src/ical.js', () => ({
-  fetchIcs: vi.fn(async () => 'ICS'),
+  fetchIcs: vi.fn(async () => 'BEGIN:VCALENDAR\nEND:VCALENDAR'),
   parseIcs: vi.fn(() => []),
   icsToReservations: vi.fn(() => []),
 }))
