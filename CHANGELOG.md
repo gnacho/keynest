@@ -14,8 +14,19 @@ y este proyecto se adhiere a [Versionado Semántico](https://semver.org/lang/es/
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-23
+
 ### Added
 
+- **Renovar la sesión de Airbnb con menos pasos (#379).** El diálogo del código
+  de emparejamiento incluye un enlace directo al login del panel de anfitrión
+  de Airbnb, que se abre en otra pestaña, y un botón para copiar el código sin
+  tener que teclearlo.
+- **Aviso de salida adelantada (#357).** Si Airbnb adelanta la fecha de salida
+  de una reserva, por el calendario iCal o por el panel, llega un push con la
+  fecha anterior y la nueva y un enlace a la reserva. Las sincronizaciones
+  repetidas no duplican el aviso. Tiene su interruptor en las preferencias de
+  notificación.
 - **Importar la sesión de Airbnb sin navegador (#364).** `scripts/import-airbnb-session.py`
   completa el flujo del código de emparejamiento a partir de las cookies de un
   navegador ya logueado, sin Playwright ni automatización. Valida la sesión
@@ -23,6 +34,45 @@ y este proyecto se adhiere a [Versionado Semántico](https://semver.org/lang/es/
   el emparejamiento. Acepta un `storage_state` de Playwright, una lista de
   cookies exportada o cualquier JSON con `cookies[]`. Tests unitarios del
   normalizador en `scripts/tests/`.
+
+### Fixed
+
+- **Un calendario iCal vacío ya no borra reservas (#373).** Si el feed de
+  Airbnb devuelve un calendario válido pero sin eventos, o uno que no se puede
+  leer, se ignora en lugar de tomarlo como "todo cancelado". Además, una
+  cancelación detectada por iCal se veta si el panel de Airbnb sigue mostrando
+  la reserva como viva. Antes un feed vacío borraba reservas en curso con sus
+  pagos y limpiezas.
+- **Avisos de cobro de los plazos programados (#367).** Los plazos que Keynest
+  ya conocía como programados no avisaban el día en que Airbnb los emitía y se
+  quedaban como programados para siempre. Ahora se actualiza su estado y se
+  envía el aviso.
+- **Los avisos de cobro que no se entregan se reintentan (#368).** Un aviso
+  cuyo push fallaba en todos los dispositivos quedaba marcado como enviado y se
+  perdía. Ahora solo se marca si se entrega o queda en cola por las horas de
+  silencio, con un tope de intentos.
+- **La comprobación de actualizaciones no miente cuando GitHub no responde
+  (#353).** Con la cuota de la API agotada se usa la redirección pública de la
+  última release, y un fallo de la comprobación ya no se muestra como "estás al
+  día".
+
+### Changed
+
+- La landing cuenta los clics al botón de la demo como evento de GoatCounter
+  (#360).
+- Dependencias actualizadas: vite 8.4.4, react-router 8.5.1, zod 4.6.7,
+  @hono/node-server 2.1.6.
+
+### Security
+
+- es-toolkit 1.54.0 (#377): cierra GHSA-mc5p-3gj7-h877, inyección de código a
+  través de las opciones de `compat/template`. Es una dependencia transitiva del
+  frontend.
+- hono 4.13.28 (#378): cierra GHSA-fchq-xxfc-3c5m, que solo afecta a los
+  adaptadores de AWS Lambda. Keynest usa el servidor de Node y no estaba
+  expuesto.
+- minimatch 11 forzado (#352): cierra una alerta de denegación de servicio de
+  las herramientas de build.
 
 ## [1.7.0] - 2026-11-06
 
@@ -343,8 +393,6 @@ y este proyecto se adhiere a [Versionado Semántico](https://semver.org/lang/es/
   toda la pantalla: unos 800x600 en escritorio con las notas haciendo scroll
   dentro, y la página de fondo ahora se ve claramente difuminada, no solo
   oscurecida.
-
-## [Unreleased]
 
 ## [1.5.54] - 2026-09-12
 
