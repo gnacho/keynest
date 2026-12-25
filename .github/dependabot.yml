@@ -18,6 +18,57 @@ updates:
         update-types:
           - minor
           - patch
+      # Majors fall outside the group above, so they arrive one package at a
+      # time - which is wrong whenever packages are pinned to each other. #393
+      # was exactly that: react-i18next@18 requires i18next >= 27.0.1, so the
+      # two single-package pull requests were each unmergeable alone.
+      #
+      # Groups are evaluated in order and a dependency joins the first group it
+      # matches, so these sit after the catch-all on purpose: minor and patch
+      # keep travelling in one pull request, and only majors are split by
+      # family.
+      react-major:
+        patterns:
+          - 'react'
+          - 'react-dom'
+          - '@types/react'
+          - '@types/react-dom'
+        update-types:
+          - major
+      i18n-major:
+        patterns:
+          - 'i18next'
+          - 'react-i18next'
+        update-types:
+          - major
+      # tailwindcss and @tailwindcss/* ship from the same repository at the same
+      # version. tailwind-merge is deliberately not here: different author,
+      # different release train (dcastil/tailwind-merge at 3.x while tailwindcss
+      # is at 4.x), so a '*tailwind*' pattern would have been wrong.
+      tailwind-major:
+        patterns:
+          - 'tailwindcss'
+          - '@tailwindcss/*'
+        update-types:
+          - major
+      eslint-major:
+        patterns:
+          - 'eslint'
+          - '@eslint/*'
+          - 'typescript-eslint'
+          - 'eslint-plugin-*'
+        update-types:
+          - major
+      # 26 packages, and unlike the others these are not pinned to each other -
+      # @radix-ui/react-dialog peers react at '^16.8 || ^17.0 || ^18.0 || ^19.0'
+      # and @types/react at '*'. This group exists for a different reason: a
+      # Radix-wide major would open 26 pull requests against a limit of 5, and
+      # the other 21 would never be created at all. That failure is silent.
+      radix-major:
+        patterns:
+          - '@radix-ui/*'
+        update-types:
+          - major
 
   - package-ecosystem: npm
     directory: /server
@@ -34,6 +85,14 @@ updates:
         update-types:
           - minor
           - patch
+      # @hono/node-server peers hono at '^4 || ^5.0.0-0', so the adapter has to
+      # cross a major boundary with the framework rather than after it.
+      hono-major:
+        patterns:
+          - 'hono'
+          - '@hono/*'
+        update-types:
+          - major
 
   - package-ecosystem: npm
     directory: /landing
