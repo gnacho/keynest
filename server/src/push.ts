@@ -13,7 +13,7 @@
 //   a TODOS los usuarios; las preferencias por tipo filtran por usuario.
 import crypto from 'node:crypto'
 import { Agent } from 'node:https'
-import webpush from 'web-push'
+import * as webpush from 'web-push'
 import { assertPublicUrl, createPublicLookup, setAgentRequestDeadline } from './outbound.js'
 import { MAX_CONCURRENT_PUSH, mapWithConcurrency } from './push-limits.js'
 import type { PushSubscription, RequestOptions, SendResult } from 'web-push'
