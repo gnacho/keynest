@@ -1668,5 +1668,3 @@ serve({ fetch: app.fetch, port: config.port }, (info) => {
 
 process.on('SIGTERM', () => { hub.shutdown(); prodDb.close(); demoDb.close(); process.exit(0) })
 process.on('SIGINT', () => { hub.shutdown(); prodDb.close(); demoDb.close(); process.exit(0) })
-
-export const __ciProbe: number = "x";
