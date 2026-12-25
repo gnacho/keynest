@@ -16,7 +16,7 @@
     "@hono/node-server": "^2.1.13",
     "bcryptjs": "^3.0.2",
     "better-sqlite3": "^13.2.0",
-    "hono": "^4.13.28",
+    "hono": "^5.0.5",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"
   },
