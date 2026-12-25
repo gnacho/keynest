@@ -211,7 +211,7 @@ app.post('/api/auth/demo', (c) => {
 app.post('/api/auth/logout', async (c) => {
   auth.handleLogout(prodDb, c)
   // Invalida también el token de re-autenticación si el cliente lo envía (#290)
-  const body = await c.req.json().catch(() => null)
+  const body = await c.req.json<{ token?: unknown }>().catch(() => null)
   if (typeof body?.token === 'string') auth.destroyRestoreToken(prodDb, body.token)
   return c.json({ ok: true })
 })
@@ -220,7 +220,7 @@ app.post('/api/auth/logout', async (c) => {
  * token de larga duración guardado en el cliente y lo rota. */
 app.post('/api/auth/restore', async (c) => {
   if (auth.loginRateLimited(prodDb, c)) return c.json({ error: 'demasiados intentos, espera 5 minutos' }, 429)
-  const body = await c.req.json().catch(() => null)
+  const body = await c.req.json<{ token?: unknown }>().catch(() => null)
   const token = typeof body?.token === 'string' ? body.token : ''
   const restored = auth.restoreFromToken(prodDb, c, token)
   if (!restored) {
@@ -1508,7 +1508,7 @@ app.get('/api/version', (c) =>
 // El cliente envía los IDs de notificaciones que quiere descartar; el servidor
 // los fusiona con los ya guardados en `users.dismissed_notifs`.
 app.put('/api/notifications/dismiss', auth.requireAuth(prodDb, demoDb), async (c) => {
-  const body = await c.req.json().catch(() => null)
+  const body = await c.req.json<{ ids?: unknown }>().catch(() => null)
   if (!body || !Array.isArray(body.ids)) return c.json({ error: 'ids requerido (array)' }, 400)
   const ids = (body.ids as unknown[]).filter((x): x is string => typeof x === 'string')
   if (ids.length === 0) return c.json({ ok: true, count: 0 })
