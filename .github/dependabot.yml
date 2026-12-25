@@ -11,6 +11,14 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore(deps)
+    # @types/node follows the Node runtime, not the npm calendar (#400). The
+    # runtime is Node 24 (engines in server/package.json, node-version in the
+    # workflows), and the types of a newer major describe APIs it does not
+    # have. Raise it by hand together with engines.node and node-version.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types:
+          - version-update:semver-major
     groups:
       app-minor-and-patch:
         patterns:
@@ -78,6 +86,11 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore(deps)
+    # Same rule as /app: @types/node moves with the Node runtime (#400).
+    ignore:
+      - dependency-name: '@types/node'
+        update-types:
+          - version-update:semver-major
     groups:
       server-minor-and-patch:
         patterns:
