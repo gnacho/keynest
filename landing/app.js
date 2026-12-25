@@ -1,3 +1,4 @@
+"use strict";
 /* Keynest landing - app.js: i18n, tema, slider, comparativa, copiar */
 const SHOTS = [
     { id: 'dashboard', alt: 'shots.altDashboard' },
