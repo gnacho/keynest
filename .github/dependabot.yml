@@ -1,0 +1,64 @@
+version: 2
+
+updates:
+  # The larger half of #382, and the part no release annotation will ever
+  # announce: three package.json with nothing watching them.
+  - package-ecosystem: npm
+    directory: /app
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      app-minor-and-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /server
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      server-minor-and-patch:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /landing
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      landing:
+        patterns:
+          - '*'
+
+  # Of the sibling repos, only ocphotos had this file, and only ocphotos did
+  # not hit the Node 20 deprecation. Every other one drifted until a release
+  # complained - which for release.yml means finding out while cutting a
+  # version, and for deploy.yml means finding out with the demo down.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore(ci)
+    groups:
+      actions:
+        patterns:
+          - '*'

@@ -28,9 +28,9 @@ jobs:
             runs-on: ubuntu-24.04-arm
     runs-on: ${{ matrix.runs-on }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -57,14 +57,14 @@ jobs:
           VERSION="${REF#v}"
           [ "${{ github.ref_type }}" = "tag" ] || VERSION="0.0.0-SNAPSHOT-${GITHUB_SHA::7}"
           mkdir -p stage/server
-          cp -r app/dist stage/dist
-          cp -r server/dist server/package.json stage/server/
-          cp -r server/node_modules stage/server/node_modules
-          cp -r deploy stage/deploy
+          cp -R app/dist stage/dist
+          cp -R server/dist server/package.json stage/server/
+          cp -R server/node_modules stage/server/node_modules
+          cp -R deploy stage/deploy
           tar -czf "keynest_${VERSION}_linux_${{ matrix.arch }}.tar.gz" -C stage .
 
       - name: Sube artifact (tarball por arch; sin checksums aquí)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: keynest-tarball-${{ matrix.arch }}
           path: keynest_*.tar.gz
@@ -77,7 +77,7 @@ jobs:
     if: github.ref_type == 'tag'
     steps:
       - name: Descarga ambos tarballs
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: keynest-tarball-*
           merge-multiple: true
@@ -86,13 +86,12 @@ jobs:
       - name: Genera checksums.txt combinado
         working-directory: dist
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
           ls -la
           sha256sum keynest_*.tar.gz > checksums.txt
           cat checksums.txt
 
       - name: Publica en la release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/keynest_*.tar.gz
