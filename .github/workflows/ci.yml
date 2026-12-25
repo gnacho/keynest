@@ -1,0 +1,77 @@
+name: CI
+
+# Pull requests used to run gitleaks and nothing else (#395): typecheck, build
+# and tests only happened in deploy.yml, on main, after the merge.
+#
+# The server and app steps below are the same commands as deploy.yml, which
+# also packages and publishes and is therefore not replaced by this file. If
+# you change how the project is built or tested, change BOTH files.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server (typecheck, build, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npx vitest run
+
+  app:
+    name: App (lint, build, tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run test:status
+
+  landing:
+    name: Landing (build, generated JS up to date)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: landing/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      # The compiled app.js and i18n.js are committed and served as they are.
+      # A TypeScript bump can change the output (TypeScript 7 started emitting
+      # "use strict", #384), so the committed files must match a fresh build.
+      - name: Committed JS matches the build
+        run: git diff --exit-code -- .

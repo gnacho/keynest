@@ -18,6 +18,10 @@ jobs:
         with:
           node-version: 24
 
+      # Steps 1 and 2 are the same commands as ci.yml, which runs them on every
+      # pull request (#395). If you change how the project is built or tested,
+      # change BOTH files.
+
       # 1) Backend: deps + typecheck + build + tests (Vitest)
       - name: Server - install, typecheck, build & test
         working-directory: server
@@ -34,9 +38,11 @@ jobs:
           npm ci
           npm run lint
 
-      - name: App - build
+      - name: App - build & test
         working-directory: app
-        run: npm run build
+        run: |
+          npm run build
+          npm run test:status
 
       # 3) Paquetes desplegables
       - name: Package
