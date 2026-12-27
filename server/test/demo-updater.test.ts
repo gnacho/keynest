@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -100,7 +100,19 @@ esac
   writeExecutable(join(fix, 'bin', 'systemctl'), `#!/bin/sh
 cmd=$1; shift
 case "$cmd" in
-  show) echo "" ;;
+  show)
+    # Igual que systemd: ExecStart se muestra con path= y argv[], y de ahí saca el
+    # script el intérprete cuando DEMO_NODE no viene puesto.
+    case "$*" in
+      *ExecStart*)
+        if [ "\${FAKE_UNIT_NODE:-}" = "" ]; then echo ""; else
+          printf '{ path=%s ; argv[]=%s dist/index.js ; ignore_errors=no }\\n' \\
+            "\$FAKE_UNIT_NODE" "\$FAKE_UNIT_NODE"
+        fi
+        ;;
+      *) echo "" ;;
+    esac
+    ;;
   is-active) echo "\${FAKE_ACTIVE:-active}" ;;
   restart) echo "restart $*" >> "$FIXTURE/systemctl.log" ;;
 esac
@@ -110,12 +122,25 @@ exit 0
   writeExecutable(join(fix, 'bin', 'logger'), `#!/bin/sh
 echo "$*" >> "$FIXTURE/logger.log"
 `)
+
+  // El PATH con el que entra `pct exec` trae coreutils pero no node. Se reproduce con
+  // enlaces a las herramientas reales que el script usa antes de necesitar node, y
+  // ninguna más, para que buscar node por PATH no encuentre nada.
+  rmSync(join(fix, 'path-no-node'), { recursive: true, force: true })
+  mkdirSync(join(fix, 'path-no-node'), { recursive: true })
+  // sh entra en la lista porque el propio intérprete se busca en este PATH, igual que
+  // en el contenedor; sin él el fallo sería de node al lanzar, no del script.
+  for (const tool of ['sh', 'mktemp', 'sed', 'head', 'cat', 'rm', 'dirname']) {
+    const real = execFileSync('command', ['-v', tool], { encoding: 'utf8', shell: '/bin/sh' }).trim()
+    symlinkSync(real, join(fix, 'path-no-node', tool))
+  }
 }
 
 function runDemoUpdater(env: Record<string, string> = {}) {
   try {
     const stdout = execFileSync('sh', [SCRIPT], {
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         PATH: `${join(fix, 'bin')}:/usr/bin:/bin`,
         FIXTURE: fix,
@@ -131,10 +156,10 @@ function runDemoUpdater(env: Record<string, string> = {}) {
         ...env,
       },
     })
-    return { code: 0, stdout }
+    return { code: 0, stdout, stderr: '' }
   } catch (error) {
-    const failure = error as { status?: number; stdout?: string }
-    return { code: failure.status ?? 1, stdout: failure.stdout ?? '' }
+    const failure = error as { status?: number; stdout?: string; stderr?: string }
+    return { code: failure.status ?? 1, stdout: failure.stdout ?? '', stderr: failure.stderr ?? '' }
   }
 }
 
@@ -159,6 +184,14 @@ beforeEach(() => {
   mkdirSync(join(dir, 'tmp'), { recursive: true })
   buildFixture()
   writeExecutable(join(fix, 'node'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`)
+  // El node que nombra la unit es otro fichero a propósito, en su propio directorio y
+  // llamado node igual que el real (/opt/node-.../bin/node): deja rastro al ejecutarse,
+  // así se distingue de haber cogido el del PATH.
+  mkdirSync(join(fix, 'unit-bin'), { recursive: true })
+  writeExecutable(
+    join(fix, 'unit-bin', 'node'),
+    `#!/bin/sh\necho used >> "${join(fix, 'unit-node.log')}"\nexec ${process.execPath} "$@"\n`,
+  )
 })
 
 afterEach(() => {
@@ -189,6 +222,34 @@ describe('demo updater', { timeout: SCRIPT_TIMEOUT }, () => {
     // El reinicio ocurre después de la copia: si no, el backup no serviría.
     const log = readFileSync(join(fix, 'logger.log'), 'utf8')
     expect(log.indexOf('backup')).toBeLessThan(log.indexOf('reiniciando'))
+  })
+
+  it('takes node from the unit when DEMO_NODE is not set', () => {
+    seedInstall('1.6.1')
+
+    // Así entra el script por `pct exec`: sin DEMO_NODE y sin node en el PATH del
+    // contenedor. La unit es la que sabe con qué intérprete corre el servicio.
+    const run = runDemoUpdater({ DEMO_NODE: '', FAKE_UNIT_NODE: join(fix, 'unit-bin', 'node') })
+
+    expect(run.code).toBe(0)
+    expect(existsSync(join(fix, 'unit-node.log'))).toBe(true)
+    expect(readFileSync(join(opt, '.release-id'), 'utf8').trim()).toBe('1.7.0')
+  })
+
+  it('stops before touching anything when there is no node anywhere', () => {
+    seedInstall('1.6.1')
+
+    // Ni DEMO_NODE, ni ExecStart que lo nombre, ni node en el PATH: el script tiene que
+    // decirlo y salir, no reventar a mitad del despliegue.
+    const run = runDemoUpdater({
+      DEMO_NODE: '',
+      PATH: `${join(fix, 'bin')}:${join(fix, 'path-no-node')}`,
+    })
+
+    expect(run.code, run.stderr).toBe(9)
+    expect(readFileSync(join(fix, 'logger.log'), 'utf8')).toContain('no hay node')
+    expect(readFileSync(join(opt, '.release-id'), 'utf8').trim()).toBe('1.6.1')
+    expect(backupDirs()).toEqual([])
   })
 
   it('stops without touching anything when the marker already matches', () => {

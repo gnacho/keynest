@@ -26,7 +26,8 @@ OPT_DIR=${DEMO_OPT_DIR:-/opt/keynest-demo-app}
 MARKER=${RELEASE_MARKER:-$OPT_DIR/.release-id}
 DATA_DIR=${DEMO_DATA_DIR:-$OPT_DIR/data}
 HEALTH_TIMEOUT=${DEMO_HEALTH_TIMEOUT:-30}
-NODE_BIN=${DEMO_NODE:-node}
+# NODE_BIN se resuelve más abajo, en cuanto log() existe: hace falta preguntarle a
+# systemd y hay que poder explicar por qué no se encuentra.
 SQLITE=${DEMO_SQLITE:-$OPT_DIR/server/node_modules/better-sqlite3}
 BACKUP_HELPER=${DEMO_BACKUP_HELPER:-$(dirname "$0")/demo-backup.cjs}
 BACKUP_KEEP=${DEMO_BACKUP_KEEP:-5}
@@ -35,6 +36,41 @@ FORCE=0
 TMP_DIR=$(mktemp -d)
 
 log() { logger -t keynest-demo-update "$@" 2>/dev/null || echo "$*" >&2; }
+
+# `pct exec` entra con PATH=/sbin:/bin:/usr/sbin:/usr/bin y en el contenedor de la demo
+# no hay /usr/bin/node: el intérprete vive bajo /opt y la unit lo nombra con ruta
+# absoluta. Se lo preguntamos a systemd antes que al PATH, y así además el script usa
+# EXACTAMENTE el mismo node que ejecuta el servicio, no el primero que haya.
+node_from_unit() {
+  systemctl show "$APP" -p ExecStart --value 2>/dev/null |
+    sed -n 's/.*path=\([^ ;]*\).*/\1/p' | head -1
+}
+
+resolve_node() {
+  if [ -n "${DEMO_NODE:-}" ]; then
+    printf '%s\n' "$DEMO_NODE"
+    return 0
+  fi
+  unit_node=$(node_from_unit)
+  case ${unit_node:-} in
+    */node)
+      if [ -x "$unit_node" ]; then
+        printf '%s\n' "$unit_node"
+        return 0
+      fi
+      ;;
+  esac
+  if command -v node >/dev/null 2>&1; then
+    command -v node
+    return 0
+  fi
+  return 1
+}
+
+NODE_BIN=$(resolve_node) || {
+  log "no hay node: ni DEMO_NODE, ni un ExecStart de $APP que lo nombre, ni node en PATH"
+  exit 9
+}
 
 marker_read() { cat "$MARKER" 2>/dev/null || true; }
 marker_write() {
