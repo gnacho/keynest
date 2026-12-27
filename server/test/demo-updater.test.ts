@@ -9,6 +9,15 @@ const SCRIPT = new URL('../../deploy/demo-update.sh', import.meta.url).pathname
 const BACKUP_HELPER = new URL('../../deploy/demo-backup.cjs', import.meta.url).pathname
 const SQLITE = new URL('../../server/node_modules/better-sqlite3', import.meta.url).pathname
 
+/**
+ * Same reason as test/updater.test.ts: this suite runs deploy/demo-update.sh
+ * for real, and that script polls health with `sleep 1`. With
+ * DEMO_HEALTH_TIMEOUT at two seconds, a rollback case spends about four
+ * seconds sleeping before it can assert anything, which does not fit vitest's
+ * 5s default once the machine is busy (#404).
+ */
+const SCRIPT_TIMEOUT = 30_000
+
 let dir: string
 let fix: string
 let opt: string
@@ -156,7 +165,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-describe('demo updater', () => {
+describe('demo updater', { timeout: SCRIPT_TIMEOUT }, () => {
   it('deploys the release with a verified backup and refreshes the marker', () => {
     seedInstall('1.6.1')
 
