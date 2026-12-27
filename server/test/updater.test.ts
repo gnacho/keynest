@@ -6,6 +6,20 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const SCRIPT = new URL('../../deploy/keynest-update.sh', import.meta.url).pathname
 
+/**
+ * These suites run the real deploy script through execFileSync, and the script
+ * polls health in one-second steps. The tests ask for a two-second budget, so a
+ * rollback case waits ~2s for the new build to fail and ~2s more for the
+ * restored one: about four seconds of sleep before a single assertion runs,
+ * which left vitest's 5s default with a margin under a second and made the
+ * suite fail on a loaded machine while CI stayed green (#404).
+ *
+ * Set here rather than as a global testTimeout on purpose: every other test in
+ * this server is pure and fast, and raising the default for all of them would
+ * turn a genuine hang into a slow pass.
+ */
+const SCRIPT_TIMEOUT = 30_000
+
 let dir: string
 let fix: string
 let opt: string
@@ -118,7 +132,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-describe('updater health gating', () => {
+describe('updater health gating', { timeout: SCRIPT_TIMEOUT }, () => {
   it('advances the marker only after the new version answers health and version', () => {
     flatLayout()
 
@@ -155,7 +169,7 @@ describe('updater health gating', () => {
   })
 })
 
-describe('rollback flag handling', () => {
+describe('rollback flag handling', { timeout: SCRIPT_TIMEOUT }, () => {
   function capistranoLayout() {
     mkdirSync(join(opt, 'releases', 'v1.6.0'), { recursive: true })
     mkdirSync(join(opt, 'releases', 'v1.7.0'), { recursive: true })
@@ -188,7 +202,7 @@ describe('rollback flag handling', () => {
   })
 })
 
-describe('manual rollback in the flat layout', () => {
+describe('manual rollback in the flat layout', { timeout: SCRIPT_TIMEOUT }, () => {
   function backupDir(prefix: 'public' | 'server', name: string, content: string, mtime: number) {
     const target = join(opt, `${prefix}.bak-${name}`)
     mkdirSync(join(target, 'dist'), { recursive: true })
@@ -265,7 +279,7 @@ describe('manual rollback in the flat layout', () => {
   })
 })
 
-describe('updater resilience', () => {
+describe('updater resilience', { timeout: SCRIPT_TIMEOUT }, () => {
   it('strips quotes and comments from the configured port', () => {
     flatLayout()
     writeFileSync(join(opt, 'server', '.env'), 'PORT="18099" # comentario\n')
