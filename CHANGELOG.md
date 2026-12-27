@@ -14,6 +14,48 @@ y este proyecto se adhiere a [Versionado Semántico](https://semver.org/lang/es/
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-27
+
+Release de mantenimiento: no cambia nada de lo que se ve en la aplicación. Sube
+quince commits de dependencias y de integración continua que llevaban parados
+desde el 23 de diciembre, para que producción deje de correr versiones mayores
+por detrás del repositorio.
+
+### Changed
+
+- **Dependencias mayores al día.** Hono 5 y web-push 4 en el servidor, i18next 27
+  con react-i18next 18 y framer-motion 15 en la aplicación, y TypeScript 7 en la
+  landing (#384, #386, #387, #390, #394). Las familias acopladas se toman juntas
+  en un solo cambio, no una por paquete, porque subir media pareja deja el árbol
+  sin resolver.
+- **`@types/node` queda fijado en la 24, la misma serie que el Node que ejecuta
+  el servidor (#401).** Antes Dependabot proponía la 26, y los tipos describían
+  un runtime que no es el que corre.
+- **Integración continua: el typecheck, el build y los tests se ejecutan también
+  en los pull requests (#403).** Hasta ahora solo corrían al publicar un tag, así
+  que una rotura podía llegar a una release sin que nadie la hubiera visto.
+  Dependabot vigila el repositorio y agrupa las familias acopladas (#383, #397).
+
+### Removed
+
+- **`react-hook-form`, `@hookform/resolvers` y el `form.tsx` de shadcn que nadie
+  usaba (#402).** Ningún fichero de `app/src` importaba ese envoltorio, y era el
+  único que usaba `react-hook-form`; `@hookform/resolvers` no se mencionaba en
+  ningún sitio. Los tres seguían generando pull requests de dependencias que
+  había que revisar.
+
+### Fixed
+
+- **Los tests del actualizador ya no fallan a capricho de la carga de la máquina
+  (#404).** Las dos suites que prueban `keynest-update.sh` y `demo-update.sh`
+  ejecutan los scripts de verdad, y esos scripts esperan al health check en
+  pasos de un segundo: un caso de rollback se pasa unos cuatro segundos
+  durmiendo antes de poder comprobar nada, contra el límite de cinco segundos
+  que vitest trae por defecto. Con menos de un segundo de margen, el resultado
+  dependía de cuántos procesos tuviera la máquina en marcha. Ahora esas suites
+  declaran su propio presupuesto. No es una regresión de las dependencias: en
+  v1.8.0 ya fallaba uno de esos tests ejecutado en solitario.
+
 ## [1.8.0] - 2026-12-23
 
 ### Added
