@@ -33,7 +33,7 @@ import { createHub } from './sse.js'
 import type { DB, CleaningRow, PropertyRow } from './db.js'
 import type { TedeeLock, TedeeAccess } from './tedee.js'
 import type { IcsReservation } from './ical.js'
-import type { CancelledBooking } from './cancel-booking.js'
+import { removeCancelledPhotos, type CancelledBooking } from './cancel-booking.js'
 import type { ReservaAcortadaItem } from './alerts.js'
 import { registerCancellationRoutes } from './routes-cancellations.js'
 
@@ -1622,6 +1622,7 @@ const runSync = async () => {
   // Cruce inmediato (#330): el snapshot del scraper suele llegar antes que el
   // iCal, así que el estado real puede resolverse en el mismo ciclo
   await syncAirbnbConAvisos().catch((e) => console.error('[keynest] airbnb post-sync error:', e.message))
+  try { removeCancelledPhotos(prodDb, join(config.dataDir, 'photos')) } catch (err) { console.error('[keynest] cancelled photos error:', (err as Error).message) }
 }
 setTimeout(runSync, 5000) // sync inicial al arrancar
 try { purgeExpiredPhotos(prodDb, config.dataDir) } catch { /* noop */ } // purge fotos expiradas al arrancar
