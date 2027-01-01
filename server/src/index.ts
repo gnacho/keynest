@@ -797,6 +797,11 @@ guarded.delete('/reservations/:id', async (c) => {
   return c.json({ ok: true })
 })
 
+/** Borra del disco las fotos de una limpieza o tarea que se elimina. */
+function removePhotoFiles(photos: string | null | undefined): void {
+  for (const photo of JSON.parse(photos || '[]') as string[]) removeStoredPhoto(join(config.dataDir, 'photos'), photo)
+}
+
 /* --------------------------------------------------- Tareas de mantenimiento */
 const checkSchema = z.object({ id: z.string(), label: z.string(), done: z.boolean() })
 const maintSchema = z.object({
@@ -936,6 +941,7 @@ guarded.delete('/maintenance/:id', (c) => {
   if (!existing) return c.json({ error: 'no encontrada' }, 404)
   if (existing.status === 'finalizada') return c.json({ error: 'no se puede eliminar una tarea finalizada', code: 'not-deletable' }, 409)
   db.prepare('DELETE FROM maintenance_tasks WHERE id = ?').run(existing.id)
+  removePhotoFiles(existing.photos)
   aud(c, 'delete', 'maintenance', existing.id, `${existing.property_id} ${existing.title}`)
   return c.json({ ok: true })
 })
@@ -1140,6 +1146,7 @@ guarded.delete('/cleanings/:id', (c) => {
   if (!existing) return c.json({ error: 'no encontrada' }, 404)
   removeCleaningExpense(db, existing.id)
   db.prepare('DELETE FROM cleanings WHERE id = ?').run(existing.id)
+  removePhotoFiles(existing.photos)
   aud(c, 'delete', 'cleaning', existing.id, `${existing.property_id} ${existing.date}`)
   return c.json({ ok: true })
 })
@@ -1259,9 +1266,11 @@ app.post('/api/t/:token/task/photo', async (c) => {
   if (!validatePhotoMagic(buffer, ext)) return c.json({ error: 'contenido inválido' }, 400)
   const photosDir = join(config.dataDir, 'photos')
   ensurePrivateDir(photosDir)
-  const filename = `maint-${task.id}-${Date.now()}.${ext}`
+  const filename = `maint-${task.id}-${crypto.randomUUID()}.${ext}`
   writeFileSync(join(photosDir, filename), buffer)
-  const photos = JSON.parse(task.photos || '[]')
+  // Se relee tras los await: otra subida puede haber añadido fotos entre medias
+  const current = prodDb.prepare('SELECT photos FROM maintenance_tasks WHERE id = ?').get(task.id) as Row | undefined
+  const photos = JSON.parse(current?.photos || '[]')
   photos.push(`/photos/${filename}`)
   prodDb.prepare('UPDATE maintenance_tasks SET photos = ? WHERE id = ?').run(JSON.stringify(photos), task.id)
   const updated = prodDb.prepare('SELECT * FROM maintenance_tasks WHERE id = ?').get(task.id) as Row
@@ -1348,9 +1357,11 @@ async function saveCleaningPhoto(db: DB, cleaningId: string, file: File): Promis
   if (!validatePhotoMagic(buffer, ext)) return { error: 'contenido inválido', status: 400 }
   const photosDir = join(config.dataDir, 'photos')
   ensurePrivateDir(photosDir)
-  const filename = `clean-${cleaningId}-${Date.now()}.${ext}`
+  const filename = `clean-${cleaningId}-${crypto.randomUUID()}.${ext}`
   writeFileSync(join(photosDir, filename), buffer)
-  const photos = JSON.parse(cl.photos || '[]')
+  // Se relee tras los await: otra subida puede haber añadido fotos entre medias
+  const current = db.prepare('SELECT photos FROM cleanings WHERE id = ?').get(cleaningId) as Row | undefined
+  const photos = JSON.parse(current?.photos || '[]')
   photos.push(`/photos/${filename}`)
   db.prepare('UPDATE cleanings SET photos = ? WHERE id = ?').run(JSON.stringify(photos), cleaningId)
   return { cleaning: db.prepare('SELECT * FROM cleanings WHERE id = ?').get(cleaningId) as Row }
