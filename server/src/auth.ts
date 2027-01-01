@@ -89,8 +89,7 @@ function normalizeIp(value: string | undefined): string | undefined {
 }
 
 export function clientIp(c: Context<AppEnv>): string {
-  const req = c.req.raw as unknown as { socket?: { remoteAddress?: string }; connection?: { remoteAddress?: string } }
-  const socket = normalizeIp((req?.socket || req?.connection)?.remoteAddress)
+  const socket = normalizeIp(c.env?.incoming?.socket?.remoteAddress)
   if (process.env.TRUST_PROXY !== 'true') return socket || 'unknown'
   const xff = c.req.header('x-forwarded-for')
   const last = normalizeIp(xff?.split(',').filter((hop) => hop.trim()).at(-1))
@@ -236,7 +235,7 @@ export function handleDemoLogin(prodDb: DB, c: Context<AppEnv>): UserRow | null 
   return { id: 'demo-user', username: 'demo', email: null, phone: null, language: 'auto', role: 'demo', is_demo: true }
 }
 
-const DUMMY_HASH = '$2b$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ012'
+const DUMMY_HASH = '$2b$10$46OjTS.qyiYeBIDEEfmC5elYlTXjSiXKt8j.rFjFBCfPMj2KHpk.m'
 
 export async function handleLogin(db: DB, c: Context<AppEnv>, { username, password }: { username?: string; password?: string; remember?: boolean }): Promise<{ user: UserRow; restoreToken?: string } | null> {
   const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username || '') as (UserRow & { password_hash: string }) | undefined
