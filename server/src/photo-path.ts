@@ -32,3 +32,14 @@ export function removeStoredPhoto(photosDir: string, storedPath: string): boolea
     return false;
   }
 }
+
+/** true si no queda nada que borrar: el fichero no existe o la ruta no es nuestra. */
+export function isStoredPhotoGone(photosDir: string, storedPath: string): boolean {
+  if (!isSafeStoredPhotoPath(storedPath)) return true;
+  try {
+    lstatSync(resolve(photosDir, storedPath.slice('/photos/'.length)));
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}

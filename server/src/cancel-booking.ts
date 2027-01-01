@@ -9,12 +9,15 @@
 //
 // Límites deliberados:
 // - Solo reservas con checkout >= hoy: el histórico nunca se toca.
-// - Los ficheros de fotos de las limpiezas borradas NO se eliminan del disco.
+// - Las fotos de las limpiezas borradas quedan anotadas en kv y las elimina
+//   removeCancelledPhotos después: aquí la transacción aún puede deshacerse.
 import { kvGet, kvSet } from './db.js'
 import type { DB } from './db.js'
 import { hoyLocal } from './alerts.js'
+import { isStoredPhotoGone, removeStoredPhoto } from './photo-path.js'
 
 const CLAVE_TOMBSTONES = 'canceladas'
+const CLAVE_FOTOS = 'fotos_por_borrar'
 const TOMBSTONE_TTL_MS = 90 * 24 * 3600 * 1000
 const MAX_TOMBSTONES = 500
 
@@ -84,6 +87,32 @@ function anotarTombstone(db: DB, fila: ReservaFila, ahora: number): void {
   kvSet(db, CLAVE_TOMBSTONES, JSON.stringify(lista.slice(-MAX_TOMBSTONES)))
 }
 
+function fotosPendientes(db: DB): string[] {
+  return JSON.parse(kvGet(db, CLAVE_FOTOS) || '[]') as string[]
+}
+
+function anotarFotos(db: DB, reservationId: string): void {
+  const filas = db.prepare('SELECT photos FROM cleanings WHERE reservation_id = ? AND json_valid(photos)').all(reservationId) as Array<{ photos: string }>
+  const fotos = filas.flatMap((f) => JSON.parse(f.photos) as string[])
+  if (fotos.length > 0) kvSet(db, CLAVE_FOTOS, JSON.stringify([...new Set([...fotosPendientes(db), ...fotos])]))
+}
+
+/** Borra del disco las fotos anotadas por cancelBooking. Conserva las que aún
+ *  usa otro registro y deja anotadas, para el siguiente intento, las que fallan. */
+export function removeCancelledPhotos(db: DB, photosDir: string): void {
+  const pendientes = fotosPendientes(db)
+  if (pendientes.length === 0) return
+  const enUso = db.prepare(
+    `SELECT 1 FROM cleanings WHERE instr(photos, @json) > 0
+     UNION ALL SELECT 1 FROM maintenance_tasks WHERE instr(photos, @json) > 0
+     UNION ALL SELECT 1 FROM properties WHERE photo = @foto`
+  )
+  const fallidas = pendientes.filter((foto) =>
+    !enUso.get({ foto, json: JSON.stringify(foto) }) && !removeStoredPhoto(photosDir, foto) && !isStoredPhotoGone(photosDir, foto))
+  kvSet(db, CLAVE_FOTOS, JSON.stringify(fallidas))
+  if (fallidas.length > 0) console.error(`[photos] ${fallidas.length} fotos de limpiezas canceladas sin borrar, se reintentará`)
+}
+
 /** Motivo del borrado: cancelación real o solicitud que nunca se confirmó (#331). */
 export type MotivoCancelacion = 'cancel' | 'expire'
 
@@ -131,6 +160,7 @@ export function cancelBooking(
       `DELETE FROM reservation_payments
        WHERE reservation_id = ? OR (confirmation_code <> '' AND confirmation_code = ?)`
     ).run(fila.id, fila.confirmation_code || '')
+    anotarFotos(db, fila.id)
     db.prepare('DELETE FROM cleanings WHERE reservation_id = ?').run(fila.id)
     db.prepare('DELETE FROM reservations WHERE id = ?').run(fila.id)
     db.prepare(
