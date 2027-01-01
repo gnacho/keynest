@@ -6,7 +6,7 @@ import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { isOwnedStoredPhoto, isSafeStoredPhotoPath, removeStoredPhoto } from './photo-path.js'
 import { registerMediaRoutes, signMediaPayload } from './media.js'
-import { workOrderPayload } from './work-order.js'
+import { workOrderPayload, workOrderTask } from './work-order.js'
 import { assignedSql, isAssignedTo, personProperties } from './person-scope.js'
 import { migrateLegacySecrets } from './secrets-migration.js'
 import { ensureExternalSecrets } from './external-secrets.js'
@@ -1241,8 +1241,8 @@ app.post('/api/t/:token/task', async (c) => {
   } else if (d.action === 'reopen') {
     prodDb.prepare("UPDATE maintenance_tasks SET status = 'asignada' WHERE id = ?").run(task.id)
   }
-  const updated = prodDb.prepare('SELECT * FROM maintenance_tasks WHERE id = ?').get(task.id) as Row
-  return c.json(signMediaPayload({ ok: true, task: { ...updated, checks: JSON.parse(updated.checks || '[]'), photos: JSON.parse(updated.photos || '[]'), token_hash: undefined } }))
+  const updated = prodDb.prepare('SELECT * FROM maintenance_tasks WHERE id = ?').get(task.id)
+  return c.json(signMediaPayload({ ok: true, task: workOrderTask(updated) }))
 })
 
 app.post('/api/t/:token/task/photo', async (c) => {
@@ -1264,8 +1264,8 @@ app.post('/api/t/:token/task/photo', async (c) => {
   const photos = JSON.parse(task.photos || '[]')
   photos.push(`/photos/${filename}`)
   prodDb.prepare('UPDATE maintenance_tasks SET photos = ? WHERE id = ?').run(JSON.stringify(photos), task.id)
-  const updated = prodDb.prepare('SELECT * FROM maintenance_tasks WHERE id = ?').get(task.id) as Row
-  return c.json(signMediaPayload({ ok: true, task: { ...updated, checks: JSON.parse(updated.checks || '[]'), photos: JSON.parse(updated.photos || '[]'), token_hash: undefined } }))
+  const updated = prodDb.prepare('SELECT * FROM maintenance_tasks WHERE id = ?').get(task.id)
+  return c.json(signMediaPayload({ ok: true, task: workOrderTask(updated) }))
 })
 
 app.post('/api/t/:token/cleanings/:id/photo', async (c) => {

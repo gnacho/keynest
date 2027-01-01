@@ -42,11 +42,35 @@ function parseList(value: unknown): string[] {
   }
 }
 
+interface Check {
+  id: string
+  label: string
+  done: boolean
+}
+
+function parseChecks(value: unknown): Check[] {
+  if (typeof value !== 'string' || !value) return []
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item) => item !== null && typeof item === 'object' && typeof item.id === 'string')
+      .map((item) => ({ id: item.id, label: String(item.label ?? ''), done: Boolean(item.done) }))
+  } catch {
+    return []
+  }
+}
+
+/** La orden tal y como la ve el proveedor, igual en la carga y en cada acción. */
+export function workOrderTask(task: unknown) {
+  const row = (task ?? {}) as Record<string, unknown>
+  return { ...pick(row, TASK_FIELDS), checks: parseChecks(row.checks), photos: parseList(row.photos) }
+}
+
 export function workOrderPayload(task: unknown, property: unknown, assignee: unknown) {
-  const fields = pick(task, TASK_FIELDS)
   return {
     type: 'workorder' as const,
-    task: { ...fields, checks: parseList((task as Record<string, unknown>).checks), photos: parseList((task as Record<string, unknown>).photos) },
+    task: workOrderTask(task),
     property: pick(property, PROPERTY_FIELDS),
     assignee: assignee ? pick(assignee, PERSON_FIELDS) : null,
   }
