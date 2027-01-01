@@ -12,11 +12,13 @@ const oldKey = process.env.ENC_KEY
 const PROPERTY = { id: 'prop-1', name: 'Fictitious flat', address: 'Fictitious street', photo: '', instructions: 'Fictitious instructions' }
 const PERSON = { id: 'person-1', name: 'Fictitious cleaner', phone: '600000000', specialty: 'limpieza', hourly_rate: 12.5 }
 
+const CHECKS = [{ id: 'check-a', label: 'Fictitious step', done: false }]
+
 function seedTask(extra: Record<string, unknown> = {}) {
   const token = 'fictitious-work-order-token'
   db.prepare(`INSERT INTO maintenance_tasks (id, property_id, title, checks, photos, assignee_id, token_cipher, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run('task-1', PROPERTY.id, 'Fictitious task', '["check-a"]', '[]', PERSON.id, encryptSecret(db, token), Date.now())
+    .run('task-1', PROPERTY.id, 'Fictitious task', JSON.stringify(CHECKS), '[]', PERSON.id, encryptSecret(db, token), Date.now())
   const task = db.prepare('SELECT * FROM maintenance_tasks WHERE id = ?').get('task-1') as Record<string, unknown>
   return { ...task, ...extra }
 }
@@ -53,7 +55,7 @@ describe('work order payload', () => {
   it('keeps the fields the provider page needs', () => {
     const payload = workOrderPayload(seedTask(), PROPERTY, PERSON)
 
-    expect(payload.task).toMatchObject({ id: 'task-1', title: 'Fictitious task', checks: ['check-a'], photos: [] })
+    expect(payload.task).toMatchObject({ id: 'task-1', title: 'Fictitious task', checks: CHECKS, photos: [] })
     expect((payload.assignee as Record<string, unknown>).name).toBe(PERSON.name)
     expect((payload.property as Record<string, unknown>).address).toBe(PROPERTY.address)
   })
