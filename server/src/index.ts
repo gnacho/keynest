@@ -648,6 +648,9 @@ guarded.put('/properties/:id', async (c) => {
   return c.json({ ok: true, property: { ...property, checklist: JSON.parse(property.checklist) } })
 })
 
+/** YYYY-MM-DD que además existe en el calendario. */
+const dateSchema = z.iso.date()
+
 /* Crear una reserva manual (guest + fechas). El uid se genera local para no
    colisionar con los del sync iCal/CSV. */
 guarded.post('/reservations', async (c) => {
@@ -656,11 +659,12 @@ guarded.post('/reservations', async (c) => {
     .object({
       propertyId: z.string().min(1),
       guestName: z.string().min(1),
-      checkin: z.string(),
-      checkout: z.string(),
+      checkin: dateSchema,
+      checkout: dateSchema,
       guests: z.number().int().min(1).max(16).optional(),
       amount: z.number().min(0).optional(),
     })
+    .refine((r) => r.checkout > r.checkin)
     .safeParse(body)
   if (!parsed.success) return c.json({ error: 'formato inválido' }, 400)
   const d = parsed.data
@@ -755,8 +759,8 @@ const resUpdateSchema = z.object({
   amount: z.coerce.number().min(0).optional(),
   notes: z.string().optional(),
   guestName: z.string().min(1).optional(),
-  checkin: z.string().optional(),
-  checkout: z.string().optional(),
+  checkin: dateSchema.optional(),
+  checkout: dateSchema.optional(),
   guests: z.coerce.number().int().min(1).max(16).optional(),
 })
 function isManualReservation(row: Row): boolean {
@@ -773,6 +777,9 @@ guarded.put('/reservations/:id', async (c) => {
   const manual = isManualReservation(existing)
   const fullEdit = d.guestName !== undefined || d.checkin !== undefined || d.checkout !== undefined || d.guests !== undefined
   if (fullEdit && !manual) return c.json({ error: 'solo reservas manuales', code: 'not-manual' }, 409)
+  if ((d.checkin || d.checkout) && (d.checkout ?? existing.checkout) <= (d.checkin ?? existing.checkin)) {
+    return c.json({ error: 'la salida debe ser posterior a la entrada', code: 'dates' }, 400)
+  }
   db.prepare(`UPDATE reservations SET
       amount = COALESCE(?, amount),
       notes = COALESCE(?, notes),
@@ -829,7 +836,7 @@ const maintUpdateSchema = z.object({
   status: z.enum(['nueva', 'asignada', 'finalizada']).optional(),
   assigneeId: z.string().nullable().optional(),
   assignedUserId: z.string().nullable().optional(),
-  cost: z.number().nullable().optional(),
+  cost: z.number().min(0).nullable().optional(),
   title: z.string().min(1).optional(),
   category: z.string().optional(),
   expenseTag: z.string().optional(),
@@ -1087,8 +1094,8 @@ const cleaningUpdateSchema = z.object({
   checks: z.array(z.object({ id: z.string(), label: z.string(), done: z.boolean() })).optional(),
   instructions: z.string().optional(),
   photos: z.array(z.string().refine(isSafeStoredPhotoPath, { message: 'foto inválida' })).optional(),
-  workLog: z.array(z.object({ personId: z.string(), hours: z.number() })).optional(),
-  supplies: z.array(z.object({ label: z.string(), amount: z.number() })).optional(),
+  workLog: z.array(z.object({ personId: z.string(), hours: z.number().min(0) })).optional(),
+  supplies: z.array(z.object({ label: z.string(), amount: z.number().min(0) })).optional(),
 })
 guarded.put('/cleanings/:id', async (c) => {
   const db = c.get('db')
@@ -1219,7 +1226,7 @@ app.get('/api/t/:token', (c) => {
 const woActionSchema = z.object({
   action: z.enum(['toggle-check', 'complete', 'reopen']),
   checkId: z.string().optional(),
-  cost: z.number().nullable().optional(),
+  cost: z.number().min(0).nullable().optional(),
   notes: z.string().optional(),
 })
 app.post('/api/t/:token/task', async (c) => {
@@ -1286,8 +1293,8 @@ app.post('/api/t/:token/cleanings/:id/photo', async (c) => {
 const tokenActionSchema = z.object({
   action: z.enum(['toggle-check', 'complete']),
   checkId: z.string().optional(),
-  workLog: z.array(z.object({ personId: z.string(), hours: z.number() })).optional(),
-  supplies: z.array(z.object({ label: z.string(), amount: z.number() })).optional(),
+  workLog: z.array(z.object({ personId: z.string(), hours: z.number().min(0) })).optional(),
+  supplies: z.array(z.object({ label: z.string(), amount: z.number().min(0) })).optional(),
 })
 app.post('/api/t/:token/cleanings/:id', async (c) => {
   const person = personByToken(prodDb, c.req.param('token'))
@@ -1299,6 +1306,8 @@ app.post('/api/t/:token/cleanings/:id', async (c) => {
   const parsed = tokenActionSchema.safeParse(body)
   if (!parsed.success) return c.json({ error: 'formato inválido' }, 400)
   const d = parsed.data
+  // Una limpieza confirmada ya generó su gasto: desde el enlace no se cambia más
+  if (cl.status === 'archivada') return c.json({ error: 'limpieza ya confirmada', code: 'archived' }, 409)
 
   if (d.action === 'toggle-check') {
     let checks: Array<{ id: string; done: boolean }> = JSON.parse(cl.checks || '[]')
