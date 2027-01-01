@@ -26,8 +26,10 @@ export function eventName(entity: string): string {
   return `${DOMAIN[entity] ?? entity}.changed`
 }
 
+/** maxClients se aplica por separado a las sesiones reales y a las de demo:
+ *  la demo no ocupa las conexiones de los usuarios. */
 export function createHub(maxClients = 20) {
-  const clients = new Set<SSEStreamingApi>()
+  const clients = new Map<SSEStreamingApi, boolean>() // stream -> es demo
   let seq = 0 // id monótono de eventos SSE (en memoria; ver contrato)
 
   function send(stream: SSEStreamingApi, event: string, data: unknown): Promise<void> {
@@ -36,11 +38,10 @@ export function createHub(maxClients = 20) {
   }
 
   return {
-    maxClients,
-    size: () => clients.size,
+    isFull: (demo: boolean) => [...clients.values()].filter((d) => d === demo).length >= maxClients,
     seq: () => seq,
-    add(stream: SSEStreamingApi) {
-      clients.add(stream)
+    add(stream: SSEStreamingApi, demo: boolean) {
+      clients.set(stream, demo)
     },
     remove(stream: SSEStreamingApi) {
       clients.delete(stream)
@@ -62,12 +63,12 @@ export function createHub(maxClients = 20) {
       const data = JSON.stringify({ type: 'changed', entity })
       seq += 1
       const id = String(seq)
-      for (const stream of clients) {
+      for (const stream of clients.keys()) {
         stream.writeSSE({ id, event, data }).catch(() => clients.delete(stream))
       }
     },
     shutdown() {
-      for (const stream of clients) {
+      for (const stream of clients.keys()) {
         stream.writeSSE({ event: 'shutdown', data: '{}' }).catch(() => {})
       }
       clients.clear()

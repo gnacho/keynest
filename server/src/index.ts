@@ -415,7 +415,11 @@ app.post('/api/import/airbnb', auth.requireAdmin(prodDb, demoDb), async (c) => {
 })
 
 /* Estado de la sesión del scraper Airbnb (ribbon UI) */
-app.get('/api/airbnb/status', auth.requireAuth(prodDb, demoDb), (c) => c.json(airbnbStatus(prodDb)))
+app.get('/api/airbnb/status', auth.requireAuth(prodDb, demoDb), (c) => {
+  // El estado es de la instalación real: la demo no tiene integración propia.
+  if (c.get('user').is_demo) return c.json({ sesion: null, configurada: false, motivo: 'sin_estado', estadoGuardado: {} })
+  return c.json(airbnbStatus(prodDb))
+})
 
 /* Pairing: genera un código de un solo uso para subir una sesión nueva desde
    el capturador local (solo admin). En la demo lo corta el guard readonly. */
@@ -506,11 +510,12 @@ registerPushRoutes(guarded)
    monótono, resync vía Last-Event-ID y heartbeat ': ping' cada 20 s (crítico
    tras Nginx Proxy Manager). Auth por cookie de sesión (EventSource same-origin). */
 guarded.get('/events', (c) => {
-  if (hub.size() >= hub.maxClients) return c.json({ error: 'demasiados clientes SSE' }, 429)
+  const demo = Boolean(c.get('user').is_demo)
+  if (hub.isFull(demo)) return c.json({ error: 'demasiados clientes SSE' }, 429)
   c.header('X-Accel-Buffering', 'no') // imprescindible detrás de nginx
   c.header('Cache-Control', 'no-cache')
   return streamSSE(c, async (stream) => {
-    hub.add(stream)
+    hub.add(stream, demo)
     await hub.hello(stream)
     // Resync: si el navegador reconecta con Last-Event-ID y perdió eventos,
     // UN 'sync.resync' le dice que refetchee todo vía REST.
