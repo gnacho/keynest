@@ -12,8 +12,8 @@ afterEach(() => {
 
 function ctx(remoteAddress: string | undefined, xff?: string): Context<AppEnv> {
   return {
+    env: { incoming: { socket: { remoteAddress } } },
     req: {
-      raw: { socket: { remoteAddress } },
       header: (name: string) => (name.toLowerCase() === 'x-forwarded-for' ? xff : undefined),
     },
   } as unknown as Context<AppEnv>
